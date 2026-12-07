@@ -1,7 +1,7 @@
 {
-  "name": "KERBSTRIKE 極速路肩",
-  "short_name": "KERBSTRIKE",
-  "description": "100% 離線 3D WebGL + WebAssembly 賽車遊戲",
+  "name": "KERBSTRIKE 3",
+  "short_name": "KERBSTRIKE 3",
+  "description": "公路賽車手 3",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
