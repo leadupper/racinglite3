@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>KERBSTRIKE 3</title>
+<title>KERBSTRIKE</title>
 <meta name="theme-color" content="#080a0f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2072,7 +2072,21 @@
     if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
   }
   window.addEventListener('resize', resizeCanvases);
+  document.addEventListener('fullscreenchange', resizeCanvases);
+  document.addEventListener('webkitfullscreenchange', resizeCanvases);
   resizeCanvases();
+
+  function enterFullscreen() {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+      if (req) {
+        const res = req.call(el);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      }
+    } catch (e) {}
+  }
 
   let glContextLost = false;
   canvas.addEventListener('webglcontextlost', (e) => {
@@ -7869,8 +7883,8 @@
           <button class="btn" id="mExit">返回主選單</button>
         </div>
       `);
-      document.getElementById('mResume').onclick = () => { hideModal(); racePhase = 'racing'; requestRaceWakeLock(); SoundEngine.init(); };
-      document.getElementById('mRestart').onclick = () => { hideModal(); startRace(activeTrackDef); };
+      document.getElementById('mResume').onclick = () => { enterFullscreen(); hideModal(); racePhase = 'racing'; requestRaceWakeLock(); SoundEngine.init(); };
+      document.getElementById('mRestart').onclick = () => { enterFullscreen(); hideModal(); startRace(activeTrackDef); };
       document.getElementById('mExit').onclick = exitToMenu;
     } else if (racePhase === 'paused') {
       hideModal(); racePhase = 'racing'; requestRaceWakeLock(); SoundEngine.init();
@@ -8030,6 +8044,7 @@
     const nBtn = document.getElementById('mNextRound');
     if (nBtn) {
       nBtn.onclick = () => {
+        enterFullscreen();
         hideModal();
         state.champState.round++;
         state.trackSeed = Math.floor(100000 + Math.random() * 899999);
@@ -8040,6 +8055,7 @@
     const eBtn = document.getElementById('mFinishExit');
     if (eBtn) eBtn.onclick = exitToMenu;
     document.getElementById('mReplay').onclick = () => {
+      enterFullscreen();
       hideModal();
       if (state.selectedMode === 'champ') {
         state.champState = { round: 0, scores: {} };
@@ -8722,6 +8738,7 @@
   };
 
   document.getElementById('btnStartRace').onclick = () => {
+    enterFullscreen();
     if (state.selectedMode === 'champ') {
       state.champState = { round: 0, scores: {} };
     } else {
