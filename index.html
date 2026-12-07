@@ -2166,6 +2166,7 @@
     uniform vec3 uRivalDir;
     uniform float uTime;
     uniform float uRoadWet;
+    uniform float uSnowGround;
     uniform float uTunnelDim;
     uniform sampler2D uTex;
 
@@ -2210,6 +2211,15 @@
         specStr = mix(0.26, 1.25, wet);
         shin = mix(30.0, 145.0, wet);
         fresAmt = mix(0.09, 0.62, wet);
+        if (uSnowGround > 0.5) {
+          float edgeSnow = smoothstep(0.11, 0.015, min(vUV.x, 1.0 - vUV.x));
+          float snowNoise = sin(vWorldPos.x * 0.45 + cos(vWorldPos.z * 0.38) * 1.4) * cos(vWorldPos.z * 0.52);
+          float snowPatch = clamp(edgeSnow * 0.90 + smoothstep(0.35, 0.92, snowNoise) * 0.34, 0.0, 0.92);
+          base = mix(base, vec3(0.95, 0.97, 1.0), snowPatch);
+          extraEmissive += vec3(0.06, 0.08, 0.12) * snowPatch;
+          specStr = mix(specStr, 0.35, snowPatch);
+          shin = mix(shin, 28.0, snowPatch);
+        }
       }
       // Material 3: Carbon Fiber — fine diagonal twill weave
       else if (uMatType > 2.5 && uMatType < 3.5) {
@@ -2254,6 +2264,12 @@
         } else {
           float camD = length(uCamPos - vWorldPos);
           base = mix(base, vColor * 0.72, clamp(camD * 0.0018, 0.0, 0.55));
+          if (uSnowGround > 0.5) {
+            float flatSnow = smoothstep(0.68, 0.88, N.y);
+            float drift = 0.88 + 0.12 * sin(vWorldPos.x * 0.15 + vWorldPos.z * 0.12);
+            base = mix(base, vec3(0.94, 0.96, 1.0) * drift, flatSnow * 0.90);
+            extraEmissive += vec3(0.08, 0.10, 0.15) * flatSnow;
+          }
         }
       }
 
@@ -2498,6 +2514,7 @@
       uRivalDir: gl.getUniformLocation(mainProg, 'uRivalDir'),
       uTime: gl.getUniformLocation(mainProg, 'uTime'),
       uRoadWet: gl.getUniformLocation(mainProg, 'uRoadWet'),
+      uSnowGround: gl.getUniformLocation(mainProg, 'uSnowGround'),
       uTunnelDim: gl.getUniformLocation(mainProg, 'uTunnelDim'),
       uTex: gl.getUniformLocation(mainProg, 'uTex')
     };
@@ -4000,8 +4017,11 @@
           const y1 = y0 + crownR * 0.88;
           const r0 = crownR * (1.05 - l * 0.21);
           const r1 = crownR * (0.28 - l * 0.06);
+          const isSnowyTree = (track.def.biome === 'snow' || track.def.weather === 'snowing');
           const shade = 0.85 + l * 0.10;
-          const cLayer = [fCol[0] * shade, fCol[1] * shade, fCol[2] * shade];
+          const cLayer = (isSnowyTree && l >= 2)
+            ? (l === 3 ? [0.94, 0.96, 1.0] : [0.58, 0.68, 0.72])
+            : [fCol[0] * shade, fCol[1] * shade, fCol[2] * shade];
           const segs = 8;
           const ring0 = [], ring1 = [];
           for (let s = 0; s <= segs; s++) {
@@ -4276,6 +4296,11 @@
         } else {
           const shade = 0.88 + Math.min(0.28, hRel * 0.015);
           col = [Math.min(1, gCol[0] * shade), Math.min(1, gCol[1] * shade), Math.min(1, gCol[2] * shade)];
+        }
+        if (track.def.weather === 'snowing' && !(track.def.water && hRel <= 0.12)) {
+          if (slope <= 0.22) {
+            col = [col[0]*0.22 + 0.68, col[1]*0.22 + 0.72, col[2]*0.22 + 0.78];
+          }
         }
         rowP.push([x, y, z]);
         rowN.push([nx, ny, nz]);
@@ -4931,10 +4956,9 @@
                 props.addBeam([px, hubY, pz], [px + Math.cos(ba)*7.5, hubY + Math.sin(ba)*7.5, pz + 0.3], 0.45, 0.16, [0.94, 0.95, 0.98]);
               }
               placedScenery.push([px, pz]);
-            } else if (track.def.biome === 'snow') {
+            } else if (track.def.biome === 'snow' || track.def.weather === 'snowing') {
               const th = (py > 8 ? 7.2 : 4.8) + tRng() * 2.8;
-              addOrganicTree(px, pGroundY - 1.2, pz, th + 1.2, 3.2 + tRng() * 0.9, [0.15, 0.32, 0.26], false);
-              foliage.addVerticalCylinder(px, pGroundY + th + 3.5, pz, 1.5, 0.3, 1.6, 7, [0.92, 0.95, 1.0]);
+              addOrganicTree(px, pGroundY - 1.2, pz, th + 1.2, 3.2 + tRng() * 0.9, [0.16, 0.34, 0.26], false);
               placedScenery.push([px, pz]);
             } else {
               if (track.def.water && pGroundY <= groundY + 0.15) {
@@ -6250,29 +6274,45 @@
       if (hz === 'washboard' && car.speed > 14 && Math.random() < 0.25) rumbleGamepad(0.25, 0.2, 60);
     }
 
-    // Anti-Clipping Guardrail Collision (keeps car body strictly inside barrier at halfW+2.4)
+    // Anti-Clipping Guardrail Collision (accounts for car half-width & yaw-rotated bumper length)
     const newRelX = car.pos[0] - projX, newRelZ = car.pos[2] - projZ;
     const newLat = newRelX * node.right[0] + newRelZ * node.right[2];
-    const wallLimit = halfW + 1.48;
+    const wallFwdDotInit = Math.sin(car.yaw) * node.fwd[0] + Math.cos(car.yaw) * node.fwd[2];
+    const wallLatDotInit = Math.sin(car.yaw) * node.right[0] + Math.cos(car.yaw) * node.right[2];
+    const carLatExtent = 1.05 * Math.abs(wallFwdDotInit) + 2.15 * Math.abs(wallLatDotInit);
+    const wallLimit = Math.max(halfW - 0.55, (halfW + 2.24) - carLatExtent);
     if (Math.abs(newLat) > wallLimit) {
       const sign = Math.sign(newLat);
       const push = Math.abs(newLat) - wallLimit;
       car.pos[0] -= node.right[0] * sign * push;
       car.pos[2] -= node.right[2] * sign * push;
 
-      // Remove outward velocity component so car slides cleanly along barrier
+      // Realistic elastic rebound + tangential slide (never zero out speed on scrape!)
       const vOut = car.vel[0] * node.right[0] + car.vel[2] * node.right[2];
-      if (vOut * sign > 0) {
-        car.vel[0] -= node.right[0] * vOut * 1.15;
-        car.vel[2] -= node.right[2] * vOut * 1.15;
+      const vTan = car.vel[0] * node.fwd[0] + car.vel[2] * node.fwd[2];
+      const hitNormal = vOut * sign;
+      let newVOut = vOut;
+      let newVTan = vTan;
+      if (hitNormal > 0) {
+        const restitution = hitNormal > 3.2 ? 0.38 : 0.18;
+        newVOut = -vOut * restitution;
+        if (hitNormal > 4.0) {
+          const impactFrac = Math.min(1.0, hitNormal / 24.0);
+          const tanKeep = Math.max(0.55, 1.0 - (1.0 - diff.wallPenalty) * impactFrac * 0.65);
+          newVTan *= tanKeep;
+        } else {
+          newVTan *= Math.max(0.85, 1.0 - 0.9 * dt);
+        }
+      } else {
+        newVTan *= Math.max(0.90, 1.0 - 0.6 * dt);
       }
-      car.vel[0] *= diff.wallPenalty;
-      car.vel[2] *= diff.wallPenalty;
+      car.vel[0] = node.fwd[0] * newVTan + node.right[0] * newVOut;
+      car.vel[2] = node.fwd[2] * newVTan + node.right[2] * newVOut;
+      car.speed = Math.hypot(car.vel[0], car.vel[2]);
 
-      // Realistic bumper-corner deflection only (no magic auto-straightening!)
       const wallFwdDot = Math.sin(car.yaw) * node.fwd[0] + Math.cos(car.yaw) * node.fwd[2];
-      if (Math.abs(vOut) > 3.0) {
-        car.angularVel += -sign * wallFwdDot * Math.min(1.4, Math.abs(vOut) * 0.045);
+      if (hitNormal > 2.5) {
+        car.angularVel += -sign * wallFwdDot * Math.min(1.8, hitNormal * 0.065);
       }
 
       if (car.speed > 7.5) car.wallScraping = true;
@@ -6943,7 +6983,22 @@
   }
 
   let _speedCanvasDirty = false;
-  let lightningFlash = 0, weatherDrops = null, weatherDropsType = '', weatherVis = 1.0;
+  let lightningFlash = 0, weatherDrops = null, weatherDropsType = '', weatherVis = 1.0, snowSprite = null;
+  function getSnowSprite() {
+    if (snowSprite) return snowSprite;
+    const sc = document.createElement('canvas');
+    sc.width = 32; sc.height = 32;
+    const sctx = sc.getContext('2d');
+    const g = sctx.createRadialGradient(16, 16, 0.5, 16, 16, 15.5);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.35, 'rgba(235, 245, 255, 0.55)');
+    g.addColorStop(0.75, 'rgba(215, 235, 255, 0.14)');
+    g.addColorStop(1.0, 'rgba(210, 230, 255, 0.0)');
+    sctx.fillStyle = g;
+    sctx.fillRect(0, 0, 32, 32);
+    snowSprite = sc;
+    return sc;
+  }
   function renderScene(dt) {
     if (!gl || glContextLost) return;
     _activeProg = null;
@@ -7031,6 +7086,7 @@
       gl.uniform3f(ML.uRivalDir, 0, 0, 1);
       gl.uniform1f(ML.uTime, nowMs * 0.001);
       gl.uniform1f(ML.uRoadWet, 0.0);
+      gl.uniform1f(ML.uSnowGround, 0.0);
       gl.uniform1f(ML.uTunnelDim, 0.0);
 
       if (!garageStageMesh) garageStageMesh = buildGarageStageMesh();
@@ -7140,6 +7196,7 @@
     gl.uniform1f(ML.uBrakeGlow, player.braking ? 1.0 : 0.0);
     gl.uniform1f(ML.uTime, nowMs * 0.001);
     gl.uniform1f(ML.uRoadWet, tdef.roadWet || 0.0);
+    gl.uniform1f(ML.uSnowGround, (tdef.weather === 'snowing' || tdef.biome === 'snow') ? 1.0 : 0.0);
     gl.uniform1f(ML.uTunnelDim, 0.0);
     // Nearest flashing police car & nearest rival headlights
     let nearPol = null, nearPolD2 = 1600;
@@ -7457,36 +7514,83 @@
     if ((tdef.weather === 'drizzle' || tdef.weather === 'rain' || tdef.weather === 'storm' || tdef.weather === 'snowing') && weatherVis > 0.02) {
       if (!weatherDrops || weatherDropsType !== tdef.weather) {
         weatherDropsType = tdef.weather;
-        const nDrops = tdef.weather === 'storm' ? 170 : (tdef.weather === 'rain' ? 110 : (tdef.weather === 'drizzle' ? 50 : 85));
+        const nDrops = tdef.weather === 'storm' ? 170 : (tdef.weather === 'rain' ? 110 : (tdef.weather === 'drizzle' ? 50 : 125));
         weatherDrops = Array.from({ length: nDrops }, () => ({
           x: Math.random(),
           y: Math.random(),
-          z: 0.35 + Math.random() * 0.65,
-          drift: (Math.random() - 0.5) * 0.08
+          z: 0.25 + Math.random() * 0.75,
+          drift: (Math.random() - 0.5) * 0.08,
+          phase: Math.random() * Math.PI * 2,
+          freq: 1.4 + Math.random() * 2.2
         }));
       }
       const isSnow = tdef.weather === 'snowing';
+      if (isSnow && !camInTunnel) {
+        const rightX = Math.cos(player.yaw), rightZ = -Math.sin(player.yaw);
+        const spawnCount = spdNorm > 0.3 ? 4 : 2;
+        for (let s = 0; s < spawnCount; s++) {
+          const fwdD = 6 + Math.random() * 44;
+          const latD = (Math.random() - 0.5) * 34;
+          const upD = 1.0 + Math.random() * 11.0;
+          spawnParticle(
+            player.pos[0] + fwdX * fwdD + rightX * latD,
+            player.pos[1] + upD,
+            player.pos[2] + fwdZ * fwdD + rightZ * latD,
+            (Math.random() - 0.5) * 2.2, -1.8 - Math.random() * 1.8, (Math.random() - 0.5) * 2.2,
+            1.4 + Math.random() * 0.8, 0.16 + Math.random() * 0.18, [0.95, 0.97, 1.0],
+            { kind: 'smoke', additive: false, grow: 1.0, alpha: 0.72, drag: 0.4, gravity: -0.3 }
+          );
+        }
+      }
       const windNorm = tdef.weather === 'storm' ? -0.18 : (tdef.weather === 'rain' ? -0.05 : -0.03);
       const steerShift = -(player.steerAngle || 0) * 0.12 * spdNorm;
       _speedCanvasDirty = true;
       const baseRgb = tdef.theme === 'night' ? '175, 210, 245' : '225, 238, 250';
+      const nowSec = nowMs * 0.001;
+      const sSpr = isSnow ? getSnowSprite() : null;
 
-      for (const d of weatherDrops) {
-        const fallSpd = isSnow ? (0.14 + d.z * 0.14) : (1.15 + d.z * 1.15 + spdNorm * 0.55);
-        d.y += fallSpd * dt;
-        d.x += (windNorm + steerShift + d.drift) * d.z * dt;
-        if (d.y > 1.05) { d.y = -0.05; d.x = Math.random(); }
-        if (d.x < -0.05) d.x += 1.10;
-        if (d.x > 1.05) d.x -= 1.10;
-
-        const px = d.x * w2d, py = d.y * h2d;
+      for (let di = 0; di < weatherDrops.length; di++) {
+        const d = weatherDrops[di];
         if (isSnow) {
-          const sr = 0.9 + d.z * 1.8;
-          speedCtx.fillStyle = `rgba(242, 248, 255, ${((0.25 + d.z * 0.42) * weatherVis).toFixed(3)})`;
-          speedCtx.beginPath();
-          speedCtx.arc(px, py, sr, 0, Math.PI * 2);
-          speedCtx.fill();
+          if (di > 48) continue;
+          const vx = (d.x - 0.5), vy = (d.y - 0.42);
+          const fwdPush = spdNorm * 1.15 * d.z;
+          const sway = Math.sin(nowSec * d.freq + d.phase) * 0.05 * d.z;
+          d.x += (vx * fwdPush + sway + (windNorm + steerShift) * 0.5 * d.z) * dt;
+          d.y += (vy * fwdPush + (0.08 + d.z * 0.10)) * dt;
+          if (d.y > 1.06 || d.x < -0.06 || d.x > 1.06 || d.y < -0.06) {
+            if (spdNorm > 0.3 && Math.random() < 0.7) {
+              d.x = 0.5 + (Math.random() - 0.5) * 0.35;
+              d.y = 0.42 + (Math.random() - 0.5) * 0.30;
+            } else {
+              d.y = -0.04;
+              d.x = Math.random();
+            }
+          }
+          const px = d.x * w2d, py = d.y * h2d;
+          const sz = (1.6 + d.z * 2.8);
+          const alpha = (0.14 + d.z * 0.30) * weatherVis;
+          speedCtx.globalAlpha = alpha;
+          if (spdNorm > 0.18) {
+            const stretch = 1.4 + spdNorm * 3.8 * d.z;
+            const ang = Math.atan2(py - h2d * 0.42, px - w2d * 0.5);
+            speedCtx.save();
+            speedCtx.translate(px, py);
+            speedCtx.rotate(ang);
+            speedCtx.drawImage(sSpr, -sz * stretch * 0.5, -sz * 0.5, sz * stretch, sz);
+            speedCtx.restore();
+          } else {
+            speedCtx.drawImage(sSpr, px - sz * 0.5, py - sz * 0.5, sz, sz);
+          }
+          speedCtx.globalAlpha = 1.0;
         } else {
+          const fallSpd = 1.15 + d.z * 1.15 + spdNorm * 0.55;
+          d.y += fallSpd * dt;
+          d.x += (windNorm + steerShift + d.drift) * d.z * dt;
+          if (d.y > 1.05) { d.y = -0.05; d.x = Math.random(); }
+          if (d.x < -0.05) d.x += 1.10;
+          if (d.x > 1.05) d.x -= 1.10;
+          const px = d.x * w2d, py = d.y * h2d;
           const len = (14 + d.z * 20) * (1.0 + spdNorm * 0.45);
           const dx = (windNorm + steerShift) * len * 1.4;
           const a = ((0.07 + d.z * 0.16) * weatherVis).toFixed(3);
